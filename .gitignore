@@ -28,3 +28,6 @@ dist-ssr
 
 # Alat bantu lokal (konfigurasi server dev & skill editor AI)
 .claude/
+
+# Kode versi lama (PHP/MySQL), hanya disimpan lokal
+_arsip-versi-php-mysql/

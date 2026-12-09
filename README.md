@@ -31,7 +31,7 @@ Aplikasi web untuk mengganti pelaporan kerusakan fasilitas lewat WhatsApp, telep
 ### 1. Siapkan Supabase
 1. Buat project baru di [supabase.com](https://supabase.com).
 2. Buka **SQL Editor > New query**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu klik **Run**.
-3. Buat query baru lagi, tempel isi [`supabase/seed.sql`](supabase/seed.sql), lalu klik **Run**. Langkah ini membuat data awal dan akun demo.
+3. Buat query baru lagi, tempel isi [`supabase/seed.sql`](supabase/seed.sql), lalu klik **Run**. Langkah ini membuat data awal dan akun contoh.
 4. Agar pegawai bisa langsung login setelah mendaftar, buka **Authentication > Sign In / Providers > Email** dan matikan **Confirm email**. Jika opsi ini tetap aktif, pegawai harus mengklik link di email terlebih dahulu.
 
 ### 2. Hubungkan aplikasi
@@ -45,12 +45,8 @@ npm run dev
 ```
 Buka `http://localhost:5173`. Pegawai dan admin masuk lewat halaman login yang sama; aplikasi membuka dashboard sesuai peran akun.
 
-### Akun demo
-| Role | Email | Kata sandi |
-|---|---|---|
-| Admin | admin@facilitydesk.id | admin123 |
-| Pegawai | pegawai@facilitydesk.id | pegawai123 |
-| Pegawai | siti@facilitydesk.id | pegawai123 |
+### Akun awal
+`supabase/seed.sql` membuat satu akun admin dan dua akun pegawai contoh. Email dan kata sandinya bisa dilihat di file tersebut. Setelah membuat akun admin sendiri, nonaktifkan akun contoh lewat menu **Pengguna** atau ganti kata sandinya, terutama jika aplikasi sudah online.
 
 Untuk menjadikan akun lain sebagai admin, jalankan di SQL Editor:
 ```sql
