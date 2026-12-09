@@ -1,8 +1,9 @@
 import React from 'react';
 import { LogOut } from 'lucide-react';
+import NotificationBell from './NotificationBell';
 import plnLogo from '../assets/main_logo__1_-removebg-preview.png';
 
-export default function Navbar({ currentUser, onLogout, onOpenProfile, profileActive }) {
+export default function Navbar({ currentUser, onLogout, onOpenProfile, profileActive, onOpenNotification }) {
   const roleLabel = currentUser?.role === 'admin' ? 'Admin Sarpras' : 'Pegawai';
 
   return (
@@ -19,6 +20,7 @@ export default function Navbar({ currentUser, onLogout, onOpenProfile, profileAc
 
         {currentUser && (
           <div className="navbar-right">
+            <NotificationBell userId={currentUser.id} onOpenItem={onOpenNotification} />
             <button
               type="button"
               className={`user-profile-badge ${profileActive ? 'active' : ''}`}

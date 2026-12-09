@@ -238,6 +238,32 @@ export const apiService = {
     unwrap(await supabase.from('locations').delete().eq('id', id));
   },
 
+  // ID kategori dibentuk dari nama, contoh "Lift & Eskalator" -> "lift-eskalator"
+  async addCategory({ name, desc }) {
+    const base =
+      name
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'kategori';
+    const { data: taken } = await supabase.from('categories').select('id').like('id', `${base}%`);
+    const ids = new Set((taken || []).map((c) => c.id));
+    let id = base;
+    for (let n = 2; ids.has(id); n += 1) id = `${base}-${n}`;
+    return unwrap(
+      await supabase.from('categories').insert({ id, name, description: desc }).select().single()
+    );
+  },
+  async updateCategory(id, { name, desc }) {
+    return unwrap(
+      await supabase.from('categories').update({ name, description: desc }).eq('id', id).select().single()
+    );
+  },
+  async deleteCategory(id) {
+    unwrap(await supabase.from('categories').delete().eq('id', id));
+  },
+
   async addSpecialty(name) {
     return unwrap(await supabase.from('specialties').insert({ name }).select().single());
   },
@@ -245,12 +271,14 @@ export const apiService = {
     unwrap(await supabase.from('specialties').delete().eq('id', id));
   },
 
-  async addTechnician({ name, specialty, phone }) {
-    return unwrap(await supabase.from('technicians').insert({ name, specialty, phone }).select().single());
-  },
-  async updateTechnician(id, { name, specialty, phone }) {
+  async addTechnician({ name, specialty, phone, email }) {
     return unwrap(
-      await supabase.from('technicians').update({ name, specialty, phone }).eq('id', id).select().single()
+      await supabase.from('technicians').insert({ name, specialty, phone, email: email || null }).select().single()
+    );
+  },
+  async updateTechnician(id, { name, specialty, phone, email }) {
+    return unwrap(
+      await supabase.from('technicians').update({ name, specialty, phone, email: email || null }).eq('id', id).select().single()
     );
   },
   async deleteTechnician(id) {
@@ -330,6 +358,76 @@ export const apiService = {
       .channel('requests-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, onChange)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'request_timelines' }, onChange)
+      .subscribe();
+    return () => supabase.removeChannel(channel);
+  },
+};
+
+// Notifikasi milik pengguna yang sedang login (dibuat otomatis oleh trigger database)
+export const notificationService = {
+  async list() {
+    const rows = unwrap(
+      await supabase
+        .from('notifications')
+        .select('id, request_id, title, message, is_read, created_at')
+        .order('created_at', { ascending: false })
+        .limit(30)
+    );
+    return rows.map((n) => ({
+      id: n.id,
+      requestId: n.request_id,
+      title: n.title,
+      message: n.message,
+      isRead: n.is_read,
+      createdAt: n.created_at,
+    }));
+  },
+  async markRead(id) {
+    unwrap(await supabase.from('notifications').update({ is_read: true }).eq('id', id));
+  },
+  async markAllRead(userId) {
+    unwrap(
+      await supabase.from('notifications').update({ is_read: true }).eq('user_id', userId).eq('is_read', false)
+    );
+  },
+  subscribe(userId, onChange) {
+    const channel = supabase
+      .channel(`notifications-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        onChange
+      )
+      .subscribe();
+    return () => supabase.removeChannel(channel);
+  },
+};
+
+// Pengaturan notifikasi WhatsApp & email (khusus admin).
+// Token Fonnte dan kata sandi SMTP tidak pernah dikirim balik ke browser.
+export const settingsService = {
+  async get() {
+    return unwrap(await supabase.rpc('admin_get_settings'));
+  },
+  async update(values) {
+    unwrap(await supabase.rpc('admin_update_settings', { p: values }));
+  },
+  async sendTest() {
+    return unwrap(await supabase.rpc('admin_send_test_message'));
+  },
+  async listOutbound(limit = 30) {
+    return unwrap(
+      await supabase
+        .from('outbound_messages')
+        .select('id, event, channel, recipient_role, recipient_name, target, original_target, subject, status, error, created_at, sent_at')
+        .order('id', { ascending: false })
+        .limit(limit)
+    );
+  },
+  subscribeOutbound(onChange) {
+    const channel = supabase
+      .channel('outbound-messages')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'outbound_messages' }, onChange)
       .subscribe();
     return () => supabase.removeChannel(channel);
   },

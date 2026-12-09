@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { formatDateTime } from '../data/initialData';
 import StatusBadge from '../components/StatusBadge';
 import Timeline from '../components/Timeline';
 import useEscapeKey from '../hooks/useEscapeKey';
 import Dialog from '../components/Dialog';
 import UserManagement from './UserManagement';
+import ReportView from './ReportView';
+import SettingsView from './SettingsView';
 import { 
   Users, 
   Wrench, 
@@ -22,6 +24,9 @@ import {
   ClipboardList,
   ChevronDown,
   UserCog,
+  Tags,
+  BarChart3,
+  Settings,
 } from 'lucide-react';
 
 const STATUS_FILTERS = [
@@ -44,6 +49,8 @@ export default function AdminView({
   onCloseTicket,
   onViewPhoto,
   locations = [],
+  categories = [],
+  focusRequest,
   technicians = [],
   specialties: specialtyRows = [],
   masterActions,
@@ -66,8 +73,10 @@ export default function AdminView({
       setBusyId(null);
     }
   };
-  // Tab Navigasi Admin: 'pengaduan' | 'lokasi' | 'teknisi' | 'pengguna'
+  // Tab Navigasi Admin: 'pengaduan' | 'rekap' | 'kategori' | 'lokasi' | 'teknisi' | 'pengguna'
   const [activeTab, setActiveTab] = useState('pengaduan');
+  // Tiket yang disorot setelah notifikasi diklik
+  const [highlightId, setHighlightId] = useState(null);
 
   // Filter & Search untuk Tab Pengaduan
   const [filterStatus, setFilterStatus] = useState('ALL');
@@ -94,6 +103,12 @@ export default function AdminView({
     setTimeout(() => setAdminNotice(null), 3500);
   };
 
+  // --- STATE KELOLA KATEGORI ---
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [editingCat, setEditingCat] = useState(null);
+  const [catForm, setCatForm] = useState({ name: '', desc: '' });
+  const [catDeleteConfirm, setCatDeleteConfirm] = useState(null);
+
   // --- STATE KELOLA LOKASI ---
   const [locSearch, setLocSearch] = useState('');
   const [locModalOpen, setLocModalOpen] = useState(false);
@@ -110,6 +125,7 @@ export default function AdminView({
     name: '',
     specialty: 'Teknisi Kelistrikan & Jaringan',
     phone: '',
+    email: '',
   });
   const [techDeleteConfirm, setTechDeleteConfirm] = useState(null);
 
@@ -123,9 +139,11 @@ export default function AdminView({
 
   // Escape menutup dialog yang sedang terbuka
   const anyDialogOpen = Boolean(
-    locModalOpen || locDeleteConfirm || techModalOpen || specModalOpen || techDeleteConfirm || assignModalReq || notesModalReq || closeModalReq
+    catModalOpen || catDeleteConfirm || locModalOpen || locDeleteConfirm || techModalOpen || specModalOpen || techDeleteConfirm || assignModalReq || notesModalReq || closeModalReq
   );
   const closeAllDialogs = () => {
+    setCatModalOpen(false);
+    setCatDeleteConfirm(null);
     setLocModalOpen(false);
     setLocDeleteConfirm(null);
     setTechModalOpen(false);
@@ -168,7 +186,8 @@ export default function AdminView({
     (t) =>
       t.name.toLowerCase().includes(techSearch.toLowerCase()) ||
       t.specialty.toLowerCase().includes(techSearch.toLowerCase()) ||
-      (t.phone && t.phone.toLowerCase().includes(techSearch.toLowerCase()))
+      (t.phone && t.phone.toLowerCase().includes(techSearch.toLowerCase())) ||
+      (t.email && t.email.toLowerCase().includes(techSearch.toLowerCase()))
   );
 
   // Handler Modal Assign
@@ -221,6 +240,71 @@ export default function AdminView({
     } finally {
       setSavingMaster(false);
     }
+  };
+
+  // Notifikasi diklik: buka tab pengaduan, tampilkan tiketnya, lalu sorot
+  useEffect(() => {
+    if (!focusRequest) return undefined;
+    const req = requests.find((r) => r.id === focusRequest.id);
+    if (!req) return undefined;
+    setActiveTab('pengaduan');
+    setFilterStatus('ALL');
+    setSearchQuery(req.ticketNo);
+    setHighlightId(req.id);
+    const scrollTimer = setTimeout(() => {
+      document.getElementById(`ticket-${req.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    const clearTimer = setTimeout(() => setHighlightId(null), 2600);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+    // Hanya dijalankan saat notifikasi baru diklik, bukan setiap data berubah
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest]);
+
+  // === HANDLER KELOLA KATEGORI ===
+  const categoryUsage = (cat) => requests.filter((r) => r.category === cat.id).length;
+
+  const handleOpenAddCat = () => {
+    setEditingCat(null);
+    setCatForm({ name: '', desc: '' });
+    setCatModalOpen(true);
+  };
+
+  const handleOpenEditCat = (cat) => {
+    setEditingCat(cat);
+    setCatForm({ name: cat.name, desc: cat.desc || '' });
+    setCatModalOpen(true);
+  };
+
+  const handleSaveCategory = async (e) => {
+    e.preventDefault();
+    const name = catForm.name.trim();
+    const desc = catForm.desc.trim();
+    if (!name) return;
+    const duplicate = categories.some(
+      (c) => c.name.toLowerCase() === name.toLowerCase() && c.id !== editingCat?.id
+    );
+    if (duplicate) {
+      showNotice('Nama kategori ini sudah ada dalam daftar.', 'error');
+      return;
+    }
+    const ok = await saveMaster(() =>
+      editingCat
+        ? masterActions.updateCategory(editingCat.id, { name, desc })
+        : masterActions.addCategory({ name, desc })
+    );
+    if (ok) {
+      setCatModalOpen(false);
+      setEditingCat(null);
+    }
+  };
+
+  const handleConfirmDeleteCat = async () => {
+    if (!catDeleteConfirm) return;
+    const ok = await saveMaster(() => masterActions.deleteCategory(catDeleteConfirm));
+    if (ok) setCatDeleteConfirm(null);
   };
 
   // === HANDLER KELOLA LOKASI ===
@@ -294,6 +378,7 @@ export default function AdminView({
       name: '',
       specialty: specialties[0] || 'Teknisi Kelistrikan & Jaringan',
       phone: '',
+      email: '',
     });
     setIsCustomSpecialty(false);
     setCustomSpecialtyInput('');
@@ -307,6 +392,7 @@ export default function AdminView({
       name: tech.name,
       specialty: tech.specialty,
       phone: tech.phone || '',
+      email: tech.email || '',
     });
     if (!exists) {
       setIsCustomSpecialty(true);
@@ -333,6 +419,7 @@ export default function AdminView({
       name: techForm.name.trim(),
       specialty: chosenSpecialty,
       phone: techForm.phone.trim(),
+      email: techForm.email.trim(),
     };
 
     const ok = await saveMaster(() =>
@@ -358,9 +445,12 @@ export default function AdminView({
         <nav className="admin-sidebar-nav">
           {[
             { id: 'pengaduan', label: 'Pengaduan', Icon: ClipboardList, count: pendingCount, countLabel: 'menunggu', alert: pendingCount > 0 },
+            { id: 'rekap', label: 'Rekap', Icon: BarChart3 },
+            { id: 'kategori', label: 'Kategori', Icon: Tags, count: categories.length, countLabel: 'kategori' },
             { id: 'lokasi', label: 'Lokasi', Icon: Building2, count: locations.length, countLabel: 'ruangan' },
             { id: 'teknisi', label: 'Teknisi', Icon: Users, count: currentTechList.length, countLabel: 'orang' },
             { id: 'pengguna', label: 'Pengguna', Icon: UserCog },
+            { id: 'pengaturan', label: 'Pengaturan', Icon: Settings },
           ].map(({ id, label, Icon, count, countLabel, alert }) => (
             <button
               key={id}
@@ -466,7 +556,11 @@ export default function AdminView({
                 {filteredRequests.map((req) => {
                   const timelineOpen = openTimelineId === req.id;
                   return (
-                    <article key={req.id} className={`ticket ${req.status === 'PENDING' ? 'needs-action' : ''}`}>
+                    <article
+                      key={req.id}
+                      id={`ticket-${req.id}`}
+                      className={`ticket ${req.status === 'PENDING' ? 'needs-action' : ''} ${highlightId === req.id ? 'ticket-focus' : ''}`}
+                    >
                       <div className="ticket-top">
                         <span className="ticket-no">{req.ticketNo}</span>
                         <StatusBadge status={req.status} />
@@ -619,6 +713,80 @@ export default function AdminView({
           </section>
         )}
 
+        {/* ================= PENGATURAN ================= */}
+        {activeTab === 'pengaturan' && <SettingsView onNotice={showNotice} />}
+
+        {/* ================= REKAP ================= */}
+        {activeTab === 'rekap' && <ReportView requests={requests} categories={categories} technicians={technicians} />}
+
+        {/* ================= KATEGORI ================= */}
+        {activeTab === 'kategori' && (
+          <section className="admin-tab-pane" aria-labelledby="kategori-title">
+            <div className="section-head">
+              <div>
+                <h2 id="kategori-title">Kategori</h2>
+                <p>Jenis kerusakan yang bisa dipilih pegawai saat membuat pengaduan.</p>
+              </div>
+              <button type="button" className="btn btn-primary" onClick={handleOpenAddCat}>
+                <Plus size={16} aria-hidden="true" /> Tambah kategori
+              </button>
+            </div>
+
+            <div className="panel table-panel">
+              <table className="master-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Nama kategori</th>
+                    <th scope="col">Contoh kerusakan</th>
+                    <th scope="col">Jumlah pengaduan</th>
+                    <th scope="col" className="col-actions">
+                      <span className="visually-hidden">Aksi</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="table-empty">
+                        Belum ada kategori. Tambahkan kategori pertama agar pegawai bisa membuat pengaduan.
+                      </td>
+                    </tr>
+                  ) : (
+                    categories.map((cat) => {
+                      const usage = categoryUsage(cat);
+                      return (
+                        <tr key={cat.id}>
+                          <td className="cell-strong">{cat.name}</td>
+                          <td className="cell-wrap">{cat.desc || '-'}</td>
+                          <td>{usage}</td>
+                          <td className="col-actions">
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Ubah ${cat.name}`}
+                              onClick={() => handleOpenEditCat(cat)}
+                            >
+                              <Edit3 size={16} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn danger"
+                              aria-label={`Hapus ${cat.name}`}
+                              onClick={() => setCatDeleteConfirm({ ...cat, usage })}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {/* ================= TAB 2: LOKASI ================= */}
         {activeTab === 'lokasi' && (
           <section className="admin-tab-pane" aria-labelledby="lokasi-title">
@@ -750,7 +918,7 @@ export default function AdminView({
                   <tr>
                     <th scope="col">Nama</th>
                     <th scope="col">Spesialisasi</th>
-                    <th scope="col">Telepon</th>
+                    <th scope="col">Kontak</th>
                     <th scope="col">Tiket aktif</th>
                     <th scope="col" className="col-actions">
                       <span className="visually-hidden">Aksi</span>
@@ -788,6 +956,11 @@ export default function AdminView({
                             ) : (
                               <span className="muted">Belum diisi</span>
                             )}
+                            {tech.email ? (
+                              <span className="cell-sub">{tech.email}</span>
+                            ) : (
+                              <span className="cell-sub muted">Email belum diisi</span>
+                            )}
                           </td>
                           <td>
                             <span className={`load-pill ${activeAssigned > 0 ? 'busy' : ''}`}>{activeAssigned}</span>
@@ -820,6 +993,90 @@ export default function AdminView({
           </section>
         )}
       </div>
+
+      {/* ================= DIALOG KATEGORI ================= */}
+      {catModalOpen && (
+        <Dialog title={editingCat ? 'Ubah kategori' : 'Tambah kategori'} onClose={() => setCatModalOpen(false)}>
+          <form onSubmit={handleSaveCategory}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cat-name">
+                Nama kategori <span className="required">*</span>
+              </label>
+              <input
+                id="cat-name"
+                type="text"
+                className="form-input"
+                maxLength={60}
+                value={catForm.name}
+                onChange={(e) => setCatForm({ ...catForm, name: e.target.value })}
+                required
+                autoFocus
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cat-desc">
+                Contoh kerusakan
+              </label>
+              <input
+                id="cat-desc"
+                type="text"
+                className="form-input"
+                aria-describedby="cat-desc-hint"
+                maxLength={120}
+                value={catForm.desc}
+                onChange={(e) => setCatForm({ ...catForm, desc: e.target.value })}
+              />
+              <p className="field-hint" id="cat-desc-hint">
+                Tampil di bawah nama kategori pada form pengaduan, misalnya: Lift macet, pintu lift tidak menutup.
+              </p>
+            </div>
+            <div className="form-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => setCatModalOpen(false)}>
+                Batal
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={savingMaster}>
+                {savingMaster ? 'Menyimpan...' : editingCat ? 'Simpan perubahan' : 'Tambah kategori'}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      {catDeleteConfirm && (
+        <Dialog
+          size="sm"
+          title={catDeleteConfirm.usage > 0 ? 'Kategori masih dipakai' : 'Hapus kategori?'}
+          onClose={() => setCatDeleteConfirm(null)}
+        >
+          {catDeleteConfirm.usage > 0 ? (
+            <>
+              <p className="dialog-text">
+                <strong>{catDeleteConfirm.name}</strong> dipakai oleh {catDeleteConfirm.usage} pengaduan, jadi tidak bisa
+                dihapus agar rekap tetap utuh. Ubah namanya jika kategori ini perlu diganti.
+              </p>
+              <div className="form-actions">
+                <button type="button" className="btn btn-primary" onClick={() => setCatDeleteConfirm(null)} autoFocus>
+                  Mengerti
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="dialog-text">
+                <strong>{catDeleteConfirm.name}</strong> tidak akan muncul lagi di form pengaduan.
+              </p>
+              <div className="form-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => setCatDeleteConfirm(null)} autoFocus>
+                  Batal
+                </button>
+                <button type="button" className="btn btn-danger-solid" onClick={handleConfirmDeleteCat} disabled={savingMaster}>
+                  {savingMaster ? 'Menghapus...' : 'Hapus kategori'}
+                </button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      )}
 
       {/* ================= DIALOG LOKASI ================= */}
       {locModalOpen && (
@@ -954,6 +1211,24 @@ export default function AdminView({
                 onChange={(e) => setTechForm({ ...techForm, phone: e.target.value })}
                 required
               />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="tech-email">
+                Email
+              </label>
+              <input
+                id="tech-email"
+                type="email"
+                className="form-input"
+                autoComplete="off"
+                aria-describedby="tech-contact-hint"
+                value={techForm.email}
+                onChange={(e) => setTechForm({ ...techForm, email: e.target.value })}
+              />
+              <p className="field-hint" id="tech-contact-hint">
+                Nomor WhatsApp dan email dipakai untuk mengirim pemberitahuan saat teknisi ditugaskan.
+              </p>
             </div>
 
             <div className="form-actions">

@@ -6,7 +6,6 @@ import AdminView from './views/AdminView';
 import LoginView from './views/LoginView';
 import RegisterView from './views/RegisterView';
 import ProfileView from './views/ProfileView';
-import { FACILITY_CATEGORIES } from './data/initialData';
 import { apiService, authService } from './services/api';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { X } from 'lucide-react';
@@ -47,7 +46,7 @@ export default function App() {
   // Data dari Supabase
   const [requests, setRequests] = useState([]);
   const [master, setMaster] = useState({
-    categories: FACILITY_CATEGORIES,
+    categories: [],
     locations: [],
     technicians: [],
     specialties: [],
@@ -60,6 +59,8 @@ export default function App() {
   const [authPage, setAuthPage] = useState(getPageFromUrl);
   // Halaman setelah login: dashboard atau profil
   const [showProfile, setShowProfile] = useState(isProfileUrl);
+  // Tiket yang dibuka dari notifikasi; nonce membuat klik ulang tetap terbaca
+  const [focusRequest, setFocusRequest] = useState(null);
   const toastTimer = useRef(null);
   const closePhoto = useCallback(() => setViewPhotoUrl(null), []);
   useEscapeKey(Boolean(viewPhotoUrl), closePhoto);
@@ -132,10 +133,7 @@ export default function App() {
   const loadMaster = useCallback(async () => {
     try {
       const data = await apiService.getMasterData();
-      setMaster({
-        ...data,
-        categories: data.categories.length > 0 ? data.categories : FACILITY_CATEGORIES,
-      });
+      setMaster(data);
     } catch (err) {
       showToast(`Gagal memuat data master: ${err.message}`, 'error');
     }
@@ -177,6 +175,11 @@ export default function App() {
     setShowProfile(false);
     if (window.location.pathname !== dashboardPath) window.history.pushState({}, '', dashboardPath);
     window.scrollTo(0, 0);
+  };
+
+  const handleOpenNotification = (n) => {
+    if (showProfile) openDashboard();
+    if (n.requestId) setFocusRequest({ id: n.requestId, nonce: Date.now() });
   };
 
   const handleLogout = async () => {
@@ -263,6 +266,13 @@ export default function App() {
   };
 
   const masterActions = {
+    addCategory: (data) => runMasterAction(() => apiService.addCategory(data), `Kategori "${data.name}" ditambahkan.`),
+    updateCategory: async (id, data) => {
+      const ok = await runMasterAction(() => apiService.updateCategory(id, data), 'Kategori diperbarui.');
+      if (ok) await loadRequests();
+      return ok;
+    },
+    deleteCategory: (cat) => runMasterAction(() => apiService.deleteCategory(cat.id), `Kategori "${cat.name}" dihapus.`),
     addLocation: (name) => runMasterAction(() => apiService.addLocation(name), `Lokasi "${name}" ditambahkan.`),
     updateLocation: (id, name) => runMasterAction(() => apiService.updateLocation(id, name), 'Nama lokasi diperbarui.'),
     deleteLocation: (loc) => runMasterAction(() => apiService.deleteLocation(loc.id), `Lokasi "${loc.name}" dihapus.`),
@@ -332,6 +342,7 @@ export default function App() {
         onLogout={handleLogout}
         onOpenProfile={openProfile}
         profileActive={showProfile}
+        onOpenNotification={handleOpenNotification}
       />
 
       <main className="main-container">
@@ -370,11 +381,14 @@ export default function App() {
                 onCancelRequest={handleCancelRequest}
                 onSubmitFeedback={handleSubmitFeedback}
                 onViewPhoto={setViewPhotoUrl}
+                focusRequest={focusRequest}
               />
             ) : (
               <AdminView
                 requests={requests}
                 locations={master.locations}
+                categories={master.categories}
+                focusRequest={focusRequest}
                 technicians={master.technicians}
                 specialties={master.specialties}
                 masterActions={masterActions}

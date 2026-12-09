@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { FACILITY_CATEGORIES, URGENCY_LEVELS, STATUS_LIST, formatDate } from '../data/initialData';
 import StatusBadge from '../components/StatusBadge';
 import Timeline from '../components/Timeline';
@@ -20,11 +20,14 @@ export default function EmployeeView({
   onCancelRequest,
   onSubmitFeedback,
   onViewPhoto,
+  focusRequest,
 }) {
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'create' | 'history'
+  // Tiket yang disorot setelah notifikasi diklik
+  const [highlightId, setHighlightId] = useState(null);
 
   // State form pembuatan pengaduan
-  const [category, setCategory] = useState(categories[0]?.id || 'ac');
+  const [category, setCategory] = useState('');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
   const [urgency, setUrgency] = useState('Sedang');
@@ -47,6 +50,9 @@ export default function EmployeeView({
   useEscapeKey(Boolean(ratingModalReq), closeRating);
 
   // Lokasi terpilih; jika belum dipilih / sudah dihapus admin, pakai lokasi pertama
+  // Kategori terpilih; jika belum dipilih / sudah dihapus admin, pakai kategori pertama
+  const selectedCategory = categories.some((c) => c.id === category) ? category : categories[0]?.id || '';
+
   const selectedLocation = locations.includes(location) ? location : locations[0] || '';
 
   const handleFileUpload = (e) => {
@@ -84,6 +90,10 @@ export default function EmployeeView({
       setFormError('Tulis dulu kendala yang terjadi.');
       return;
     }
+    if (!selectedCategory) {
+      setFormError('Belum ada data kategori. Hubungi admin sarpras.');
+      return;
+    }
     if (!selectedLocation) {
       setFormError('Belum ada data lokasi. Hubungi admin sarpras.');
       return;
@@ -91,7 +101,7 @@ export default function EmployeeView({
 
     setSubmitting(true);
     const ok = await onCreateRequest({
-      category,
+      category: selectedCategory,
       location: selectedLocation,
       description: description.trim(),
       urgency,
@@ -130,6 +140,26 @@ export default function EmployeeView({
     (r) => r.status === 'COMPLETED' || r.status === 'CANCELLED' || r.status === 'REJECTED'
   );
 
+  // Notifikasi diklik: buka tab tempat tiket berada, lalu gulir dan sorot kartunya
+  useEffect(() => {
+    if (!focusRequest) return undefined;
+    const req = requests.find((r) => r.id === focusRequest.id);
+    if (!req) return undefined;
+    const isActive = ['PENDING', 'ACCEPTED', 'IN_PROGRESS'].includes(req.status);
+    setActiveTab(isActive ? 'list' : 'history');
+    setHighlightId(req.id);
+    const scrollTimer = setTimeout(() => {
+      document.getElementById(`ticket-${req.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    const clearTimer = setTimeout(() => setHighlightId(null), 2600);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+    // Hanya dijalankan saat notifikasi baru diklik, bukan setiap data berubah
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest]);
+
   // ---------- Bagian kartu tiket ----------
   const renderProgress = (req) => {
     const current = STATUS_LIST[req.status]?.step || 1;
@@ -167,7 +197,7 @@ export default function EmployeeView({
   };
 
   const renderTicket = (req, extra, footer) => (
-    <article key={req.id} className="ticket">
+    <article key={req.id} id={`ticket-${req.id}`} className={`ticket ${highlightId === req.id ? 'ticket-focus' : ''}`}>
       <div className="ticket-top">
         <span className="ticket-no">{req.ticketNo}</span>
         <StatusBadge status={req.status} />
@@ -277,8 +307,8 @@ export default function EmployeeView({
                     <button
                       key={cat.id}
                       type="button"
-                      className={`category-card ${category === cat.id ? 'selected' : ''}`}
-                      aria-pressed={category === cat.id}
+                      className={`category-card ${selectedCategory === cat.id ? 'selected' : ''}`}
+                      aria-pressed={selectedCategory === cat.id}
                       onClick={() => setCategory(cat.id)}
                     >
                       <span className="cat-title">{cat.name}</span>
