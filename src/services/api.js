@@ -209,6 +209,9 @@ export const userService = {
   async resetPassword(id, password) {
     unwrap(await supabase.rpc('admin_reset_password', { p_user_id: id, p_password: password }));
   },
+  async remove(id) {
+    unwrap(await supabase.rpc('admin_delete_user', { p_user_id: id }));
+  },
 };
 
 export const apiService = {

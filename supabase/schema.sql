@@ -551,6 +551,38 @@ begin
 end;
 $$;
 
+-- Admin menghapus akun secara permanen. Hanya untuk akun yang belum punya
+-- pengaduan; akun yang punya riwayat cukup dinonaktifkan agar data tetap utuh.
+create or replace function public.admin_delete_user(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $
+declare
+  v_count bigint;
+begin
+  if not public.is_admin() then
+    raise exception 'Hanya admin yang boleh menghapus akun.';
+  end if;
+  if p_user_id = auth.uid() then
+    raise exception 'Anda tidak bisa menghapus akun sendiri.';
+  end if;
+  select count(*) into v_count from public.requests where requester_id = p_user_id;
+  if v_count > 0 then
+    raise exception 'Akun ini punya % pengaduan. Nonaktifkan saja agar riwayat pengaduannya tetap tersimpan.', v_count;
+  end if;
+  -- profiles, notifications, sessions, dan identities ikut terhapus (on delete cascade)
+  delete from auth.users where id = p_user_id;
+  if not found then
+    raise exception 'Akun tidak ditemukan.';
+  end if;
+end;
+$;
+
+revoke execute on function public.admin_delete_user(uuid) from public, anon;
+grant execute on function public.admin_delete_user(uuid) to authenticated;
+
 revoke execute on function public.guard_profile_update() from public, anon, authenticated;
 revoke execute on function public.admin_list_users() from public, anon;
 revoke execute on function public.admin_create_user(text, text, text, text, text, text, text) from public, anon;

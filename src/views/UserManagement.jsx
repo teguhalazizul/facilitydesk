@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Search, Plus, Edit3, KeyRound, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { Search, Plus, Edit3, KeyRound, Trash2, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Dialog from '../components/Dialog';
 import useEscapeKey from '../hooks/useEscapeKey';
 import { userService } from '../services/api';
@@ -57,7 +57,7 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('ALL');
 
-  // Dialog: { type: 'create' | 'edit' | 'password' | 'status', user? }
+  // Dialog: { type: 'create' | 'edit' | 'password' | 'status' | 'delete', user? }
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
@@ -135,6 +135,10 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
     setFormError('');
     setDialog({ type: 'status', user });
   };
+  const openDelete = (user) => {
+    setFormError('');
+    setDialog({ type: 'delete', user });
+  };
 
   const field = (key) => (e) => {
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -192,6 +196,11 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
       () => userService.setActive(user.id, !user.isActive),
       user.isActive ? `Akun ${user.name} dinonaktifkan.` : `Akun ${user.name} diaktifkan kembali.`
     );
+  };
+
+  const handleDelete = () => {
+    const { user } = dialog;
+    return submit(() => userService.remove(user.id), `Akun ${user.name} dihapus permanen.`);
   };
 
   const errorBox = formError && (
@@ -410,6 +419,14 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
                             >
                               {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
                             </button>
+                            <button
+                              type="button"
+                              className="icon-btn danger"
+                              aria-label={`Hapus akun ${u.name}`}
+                              onClick={() => openDelete(u)}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
                           </>
                         )}
                       </td>
@@ -541,6 +558,50 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
               {saving ? 'Menyimpan...' : dialog.user.isActive ? 'Nonaktifkan' : 'Aktifkan'}
             </button>
           </div>
+        </Dialog>
+      )}
+
+      {dialog?.type === 'delete' && (
+        <Dialog
+          size="sm"
+          title={dialog.user.requestCount > 0 ? 'Akun tidak bisa dihapus' : 'Hapus akun?'}
+          onClose={closeDialog}
+        >
+          {dialog.user.requestCount > 0 ? (
+            <>
+              <p className="dialog-text">
+                <strong>{dialog.user.name}</strong> punya {dialog.user.requestCount} pengaduan. Menghapus akun akan ikut
+                menghapus seluruh riwayat pengaduannya. Nonaktifkan akun ini agar ia tidak bisa masuk lagi, sementara
+                datanya tetap tersimpan.
+              </p>
+              <div className="form-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeDialog} autoFocus>
+                  Tutup
+                </button>
+                {dialog.user.isActive && (
+                  <button type="button" className="btn btn-danger-solid" onClick={() => openStatus(dialog.user)}>
+                    Nonaktifkan akun
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="dialog-text">
+                Akun <strong>{dialog.user.name}</strong> ({dialog.user.email}) beserta profil dan notifikasinya akan
+                dihapus permanen dan tidak bisa dikembalikan. Email ini bisa didaftarkan ulang setelahnya.
+              </p>
+              {errorBox}
+              <div className="form-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeDialog} disabled={saving} autoFocus>
+                  Batal
+                </button>
+                <button type="button" className="btn btn-danger-solid" onClick={handleDelete} disabled={saving}>
+                  {saving ? 'Menghapus...' : 'Hapus permanen'}
+                </button>
+              </div>
+            </>
+          )}
         </Dialog>
       )}
     </section>
