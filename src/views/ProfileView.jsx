@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Eye, EyeOff, AlertCircle } from 'lucide-react';
-import { authService } from '../services/api';
+import { authService, userService } from '../services/api';
 import { ROLE_TITLES } from '../data/roleTitles';
 
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
 function PasswordInput({ id, label, value, onChange, autoComplete, hint }) {
@@ -42,11 +43,13 @@ function PasswordInput({ id, label, value, onChange, autoComplete, hint }) {
 }
 
 export default function ProfileView({ currentUser, onProfileUpdated, onBack, showToast }) {
+  const isAdmin = currentUser.role === 'admin';
   const initialForm = {
     name: currentUser.name || '',
     roleTitle: currentUser.roleTitle || '',
     nip: currentUser.nip || '',
     phone: currentUser.phone || '',
+    email: currentUser.email || '',
   };
   const [form, setForm] = useState(initialForm);
   const [avatarFile, setAvatarFile] = useState(null);
@@ -116,14 +119,26 @@ export default function ProfileView({ currentUser, onProfileUpdated, onBack, sho
       setProfileError('Jabatan tidak boleh kosong.');
       return;
     }
+    // Hanya admin yang boleh mengganti email login (dicek lagi di database)
+    const email = form.email.trim().toLowerCase();
+    const emailChanged = isAdmin && email !== initialForm.email.toLowerCase();
+    if (emailChanged && !EMAIL_PATTERN.test(email)) {
+      setProfileError('Format email tidak valid.');
+      return;
+    }
     setSavingProfile(true);
     try {
+      if (emailChanged) {
+        await userService.updateEmail(currentUser.id, email);
+        await authService.refreshSession();
+      }
       const avatarUrl = avatarFile ? await authService.uploadAvatar(currentUser.id, avatarFile) : avatarPreview;
       const updated = await authService.updateProfile(currentUser.id, { ...form, avatarUrl });
       setLocalPreview(null);
       setAvatarPreview(updated.avatar || null);
+      setForm((prev) => ({ ...prev, email: updated.email }));
       onProfileUpdated(updated);
-      showToast('Profil berhasil disimpan.');
+      showToast(emailChanged ? `Profil disimpan. Login berikutnya memakai ${email}.` : 'Profil berhasil disimpan.');
     } catch (err) {
       setProfileError(err.message);
     } finally {
@@ -155,7 +170,7 @@ export default function ProfileView({ currentUser, onProfileUpdated, onBack, sho
     }
   };
 
-  const roleLabel = currentUser.role === 'admin' ? 'Admin Sarpras' : 'Pegawai';
+  const roleLabel = isAdmin ? 'Admin Sarpras' : 'Pegawai';
 
   return (
     <div className="profile-page">
@@ -242,17 +257,32 @@ export default function ProfileView({ currentUser, onProfileUpdated, onBack, sho
             </div>
           </div>
 
-          <dl className="profile-facts">
-            <div>
-              <dt>Email untuk masuk</dt>
-              <dd>{currentUser.email || '-'}</dd>
+          {isAdmin && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="pf-email">
+                Email untuk masuk <span className="required">*</span>
+              </label>
+              <input id="pf-email" name="email" type="email" className="form-input" autoComplete="email" placeholder="nama@email.com"
+                value={form.email} onChange={handleField} aria-describedby="pf-email-hint" />
+              <p className="field-hint" id="pf-email-hint">
+                Setelah diganti, masuk dengan email baru dan kata sandi yang sama.
+              </p>
             </div>
+          )}
+
+          <dl className="profile-facts">
+            {!isAdmin && (
+              <div>
+                <dt>Email untuk masuk</dt>
+                <dd>{currentUser.email || '-'}</dd>
+              </div>
+            )}
             <div>
               <dt>Peran</dt>
               <dd>{roleLabel}</dd>
             </div>
           </dl>
-          <p className="field-hint">Email dan peran hanya bisa diubah oleh admin sarpras.</p>
+          <p className="field-hint">{isAdmin ? 'Peran akun Anda sendiri tidak bisa diubah.' : 'Email dan peran hanya bisa diubah oleh admin sarpras.'}</p>
 
           {profileError && (
             <div className="auth-alert" role="alert">
