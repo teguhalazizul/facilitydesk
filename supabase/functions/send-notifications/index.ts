@@ -1,14 +1,11 @@
-// Edge Function: kirim pesan WhatsApp (Fonnte) dan email (SMTP) yang
-// menunggu di tabel outbound_messages. Dipanggil oleh database lewat
+// Edge Function: kirim email (SMTP) yang menunggu di tabel outbound_messages. Dipanggil oleh database lewat
 // pg_net setiap ada pesan baru. Pengaturan dibaca dari tabel app_settings,
-// sehingga token, akun SMTP, dan nomor pengirim bisa diubah dari menu
-// Pengaturan tanpa deploy ulang.
+// sehingga akun SMTP bisa diubah dari menu Pengaturan tanpa deploy ulang.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.16';
 
 type Message = {
   id: number;
-  channel: 'email' | 'wa';
   target: string;
   subject: string;
   body: string;
@@ -20,13 +17,6 @@ const json = (data: unknown, status = 200) =>
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-// 0812xxxx / +62812xxxx / 62812xxxx -> 62812xxxx
-function normalizePhone(raw: string) {
-  const digits = raw.replace(/\D/g, '');
-  if (digits.startsWith('0')) return '62' + digits.slice(1);
-  return digits;
-}
 
 function emailHtml(subject: string, body: string, appUrl: string) {
   const text = escapeHtml(body).replace(/\n/g, '<br>');
@@ -82,31 +72,15 @@ Deno.serve(async (req) => {
   for (const m of messages as Message[]) {
     let error: string | null = null;
     try {
-      if (m.channel === 'wa') {
-        if (!s.wa_enabled) throw new Error('WhatsApp dinonaktifkan di Pengaturan.');
-        if (!s.fonnte_token) throw new Error('Token Fonnte belum diisi.');
-        const form = new FormData();
-        form.append('target', normalizePhone(m.target));
-        form.append('message', `*${m.subject}*\n\n${m.body}${appUrl ? `\n\nBuka aplikasi: ${appUrl}` : ''}\n\n_FacilityDesk PT PLN Batam_`);
-        form.append('countryCode', '62');
-        const res = await fetch('https://api.fonnte.com/send', {
-          method: 'POST',
-          headers: { Authorization: s.fonnte_token },
-          body: form,
-        });
-        const out = await res.json().catch(() => ({}));
-        if (!res.ok || out.status === false) throw new Error(`Fonnte: ${out.reason || out.detail || res.statusText}`);
-      } else {
-        if (!s.email_enabled) throw new Error('Email dinonaktifkan di Pengaturan.');
-        if (!s.smtp_user || !s.smtp_pass) throw new Error('Akun SMTP belum lengkap.');
-        await getTransporter().sendMail({
-          from: { name: s.mail_from_name || 'FacilityDesk', address: s.smtp_user },
-          to: m.target,
-          subject: m.subject,
-          text: `${m.body}${appUrl ? `\n\nBuka aplikasi: ${appUrl}` : ''}`,
-          html: emailHtml(m.subject, m.body, appUrl),
-        });
-      }
+      if (!s.email_enabled) throw new Error('Email dinonaktifkan di Pengaturan.');
+      if (!s.smtp_user || !s.smtp_pass) throw new Error('Akun SMTP belum lengkap.');
+      await getTransporter().sendMail({
+        from: { name: s.mail_from_name || 'FacilityDesk', address: s.smtp_user },
+        to: m.target,
+        subject: m.subject,
+        text: `${m.body}${appUrl ? `\n\nBuka aplikasi: ${appUrl}` : ''}`,
+        html: emailHtml(m.subject, m.body, appUrl),
+      });
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }

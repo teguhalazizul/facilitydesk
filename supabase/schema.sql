@@ -705,7 +705,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- 10. NOTIFIKASI WHATSAPP (FONNTE) & EMAIL (SMTP)
+-- 10. NOTIFIKASI EMAIL (SMTP)
 --     Pengaturan disimpan di tabel app_settings dan diubah admin lewat
 --     menu Pengaturan. Pesan keluar dicatat di outbound_messages lalu
 --     dikirim oleh Edge Function "send-notifications".
@@ -716,9 +716,6 @@ alter table public.technicians add column if not exists email text;
 
 create table if not exists public.app_settings (
   id              int primary key default 1 check (id = 1),
-  wa_enabled      boolean not null default false,
-  wa_sender       text not null default '',
-  fonnte_token    text not null default '',
   email_enabled   boolean not null default false,
   smtp_host       text not null default 'smtp.gmail.com',
   smtp_port       int not null default 465,
@@ -727,7 +724,6 @@ create table if not exists public.app_settings (
   mail_from_name  text not null default 'FacilityDesk PLN Batam',
   app_url         text not null default '',
   test_mode       boolean not null default true,
-  test_wa         text not null default '',
   test_email      text not null default '',
   functions_url   text not null default '',
   webhook_secret  text not null default encode(extensions.gen_random_bytes(24), 'hex'),
@@ -735,8 +731,15 @@ create table if not exists public.app_settings (
 );
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
+-- Notifikasi WhatsApp tidak dipakai lagi: buang pengaturannya (termasuk token)
+alter table public.app_settings
+  drop column if exists wa_enabled,
+  drop column if exists wa_sender,
+  drop column if exists fonnte_token,
+  drop column if exists test_wa;
+
 -- Tidak ada policy: tabel ini hanya dibaca lewat fungsi admin di bawah
--- dan oleh Edge Function (service role). Token & kata sandi tidak pernah
+-- dan oleh Edge Function (service role). Kata sandi SMTP tidak pernah
 -- dikirim ke browser.
 alter table public.app_settings enable row level security;
 
@@ -744,7 +747,7 @@ create table if not exists public.outbound_messages (
   id               bigint generated always as identity primary key,
   request_id       uuid references public.requests (id) on delete set null,
   event            text not null,
-  channel          text not null check (channel in ('email', 'wa')),
+  channel          text not null default 'email' check (channel in ('email', 'wa')), -- 'wa' hanya riwayat lama
   recipient_role   text not null,
   recipient_name   text not null default '',
   target           text not null,
@@ -765,11 +768,17 @@ create policy "outbound_select_admin" on public.outbound_messages
   for select to authenticated
   using (public.is_admin());
 
--- Masukkan satu pesan ke antrean (email dan/atau WA) sesuai pengaturan.
--- Saat mode uji aktif, semua pesan dialihkan ke tujuan uji.
+-- Pesan WhatsApp lama yang belum terkirim tidak perlu dikirim lagi
+update public.outbound_messages
+   set status = 'failed', error = 'Notifikasi WhatsApp sudah tidak dipakai.'
+ where channel = 'wa' and status in ('pending', 'sending');
+
+-- Masukkan satu email ke antrean sesuai pengaturan.
+-- Saat mode uji aktif, semua email dialihkan ke alamat uji.
+drop function if exists public.queue_outbound(uuid, text, text, text, text, text, text, text);
 create or replace function public.queue_outbound(
   p_request uuid, p_event text, p_role text, p_name text,
-  p_email text, p_phone text, p_subject text, p_body text
+  p_email text, p_subject text, p_body text
 )
 returns int
 language plpgsql
@@ -789,15 +798,6 @@ begin
     if v_target is not null then
       insert into public.outbound_messages (request_id, event, channel, recipient_role, recipient_name, target, original_target, subject, body)
       values (p_request, p_event, 'email', p_role, coalesce(p_name, ''), v_target, coalesce(p_email, ''), p_subject, p_body);
-      v_count := v_count + 1;
-    end if;
-  end if;
-
-  if s.wa_enabled then
-    v_target := case when s.test_mode then nullif(trim(s.test_wa), '') else nullif(trim(coalesce(p_phone, '')), '') end;
-    if v_target is not null then
-      insert into public.outbound_messages (request_id, event, channel, recipient_role, recipient_name, target, original_target, subject, body)
-      values (p_request, p_event, 'wa', p_role, coalesce(p_name, ''), v_target, coalesce(p_phone, ''), p_subject, p_body);
       v_count := v_count + 1;
     end if;
   end if;
@@ -854,12 +854,12 @@ begin
 
   if tg_op = 'INSERT' then
     for r in
-      select p.name, p.phone, u.email
+      select p.name, u.email
       from public.profiles p join auth.users u on u.id = p.id
       where p.role = 'admin' and (u.banned_until is null or u.banned_until < now())
     loop
       v_count := v_count + public.queue_outbound(
-        new.id, 'NEW_REQUEST', 'admin', r.name, r.email, r.phone,
+        new.id, 'NEW_REQUEST', 'admin', r.name, r.email,
         'Pengaduan baru ' || new.ticket_no,
         'Ada pengaduan baru yang menunggu verifikasi.' || E'\n\n' || 'No. tiket: ' || new.ticket_no || E'\n' || v_detail);
     end loop;
@@ -869,7 +869,7 @@ begin
       select * into t from public.technicians where id = new.assigned_technician_id;
       if found then
         v_count := v_count + public.queue_outbound(
-          new.id, 'ASSIGNED', 'teknisi', t.name, t.email, t.phone,
+          new.id, 'ASSIGNED', 'teknisi', t.name, t.email,
           'Tugas perbaikan ' || new.ticket_no,
           'Halo ' || t.name || ', Anda ditugaskan menangani pengaduan berikut.' || E'\n\n' ||
           'No. tiket: ' || new.ticket_no || E'\n' || v_detail ||
@@ -878,12 +878,12 @@ begin
     end if;
 
     if new.status <> old.status and new.status in ('COMPLETED', 'REJECTED') then
-      select p.name, p.phone, u.email into r
+      select p.name, u.email into r
       from public.profiles p join auth.users u on u.id = p.id
       where p.id = new.requester_id;
       if found then
         v_count := v_count + public.queue_outbound(
-          new.id, new.status, 'pegawai', r.name, r.email, r.phone,
+          new.id, new.status, 'pegawai', r.name, r.email,
           'Pengaduan ' || new.ticket_no || case when new.status = 'COMPLETED' then ' selesai' else ' ditolak' end,
           'Halo ' || r.name || ', ' ||
           case when new.status = 'COMPLETED'
@@ -945,9 +945,6 @@ begin
   end if;
   select * into s from public.app_settings where id = 1;
   return jsonb_build_object(
-    'wa_enabled', s.wa_enabled,
-    'wa_sender', s.wa_sender,
-    'has_fonnte_token', s.fonnte_token <> '',
     'email_enabled', s.email_enabled,
     'smtp_host', s.smtp_host,
     'smtp_port', s.smtp_port,
@@ -956,14 +953,13 @@ begin
     'mail_from_name', s.mail_from_name,
     'app_url', s.app_url,
     'test_mode', s.test_mode,
-    'test_wa', s.test_wa,
     'test_email', s.test_email,
     'updated_at', s.updated_at
   );
 end;
 $$;
 
--- Token & kata sandi hanya diganti bila diisi (kosong = tetap)
+-- Kata sandi hanya diganti bila diisi (kosong = tetap)
 create or replace function public.admin_update_settings(p jsonb)
 returns void
 language plpgsql
@@ -978,9 +974,6 @@ begin
     raise exception 'Port SMTP tidak valid.';
   end if;
   update public.app_settings set
-    wa_enabled     = coalesce((p ->> 'wa_enabled')::boolean, wa_enabled),
-    wa_sender      = coalesce(trim(p ->> 'wa_sender'), wa_sender),
-    fonnte_token   = coalesce(nullif(trim(p ->> 'fonnte_token'), ''), fonnte_token),
     email_enabled  = coalesce((p ->> 'email_enabled')::boolean, email_enabled),
     smtp_host      = coalesce(trim(p ->> 'smtp_host'), smtp_host),
     smtp_port      = coalesce((p ->> 'smtp_port')::int, smtp_port),
@@ -989,7 +982,6 @@ begin
     mail_from_name = coalesce(trim(p ->> 'mail_from_name'), mail_from_name),
     app_url        = coalesce(trim(p ->> 'app_url'), app_url),
     test_mode      = coalesce((p ->> 'test_mode')::boolean, test_mode),
-    test_wa        = coalesce(trim(p ->> 'test_wa'), test_wa),
     test_email     = coalesce(trim(p ->> 'test_email'), test_email),
     updated_at     = now()
   where id = 1;
@@ -1005,28 +997,27 @@ set search_path = public, auth
 as $$
 declare
   v_name  text;
-  v_phone text;
   v_email text;
   v_count int;
 begin
   if not public.is_admin() then
     raise exception 'Hanya admin yang boleh mengirim pesan uji.';
   end if;
-  select p.name, p.phone, u.email into v_name, v_phone, v_email
+  select p.name, u.email into v_name, v_email
   from public.profiles p join auth.users u on u.id = p.id where p.id = auth.uid();
   v_count := public.queue_outbound(
-    null, 'TEST', 'admin', v_name, v_email, v_phone,
+    null, 'TEST', 'admin', v_name, v_email,
     'Pesan uji FacilityDesk',
     'Ini pesan uji dari menu Pengaturan FacilityDesk. Jika pesan ini sampai, pengaturan notifikasi sudah benar.');
   if v_count = 0 then
-    raise exception 'Tidak ada pesan yang dikirim. Aktifkan WhatsApp atau email dan pastikan tujuan uji / kontak Anda terisi.';
+    raise exception 'Tidak ada pesan yang dikirim. Aktifkan email dan pastikan email tujuan uji terisi.';
   end if;
   perform public.dispatch_outbound();
   return v_count;
 end;
 $$;
 
-revoke execute on function public.queue_outbound(uuid, text, text, text, text, text, text, text) from public, anon, authenticated;
+revoke execute on function public.queue_outbound(uuid, text, text, text, text, text, text) from public, anon, authenticated;
 revoke execute on function public.dispatch_outbound() from public, anon, authenticated;
 revoke execute on function public.queue_request_messages() from public, anon, authenticated;
 revoke execute on function public.claim_outbound_messages(int) from public, anon, authenticated;

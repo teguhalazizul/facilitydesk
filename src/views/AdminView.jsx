@@ -1199,7 +1199,7 @@ export default function AdminView({
 
             <div className="form-group">
               <label className="form-label" htmlFor="tech-phone">
-                Nomor telepon / WhatsApp <span className="required">*</span>
+                Nomor telepon <span className="required">*</span>
               </label>
               <input
                 id="tech-phone"
@@ -1227,7 +1227,7 @@ export default function AdminView({
                 onChange={(e) => setTechForm({ ...techForm, email: e.target.value })}
               />
               <p className="field-hint" id="tech-contact-hint">
-                Nomor WhatsApp dan email dipakai untuk mengirim pemberitahuan saat teknisi ditugaskan.
+                Email dipakai untuk mengirim pemberitahuan saat teknisi ditugaskan. Tanpa email, teknisi tidak menerima pemberitahuan.
               </p>
             </div>
 

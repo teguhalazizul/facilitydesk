@@ -406,8 +406,8 @@ export const notificationService = {
   },
 };
 
-// Pengaturan notifikasi WhatsApp & email (khusus admin).
-// Token Fonnte dan kata sandi SMTP tidak pernah dikirim balik ke browser.
+// Pengaturan notifikasi email (khusus admin).
+// Kata sandi SMTP tidak pernah dikirim balik ke browser.
 export const settingsService = {
   async get() {
     return unwrap(await supabase.rpc('admin_get_settings'));
@@ -422,7 +422,8 @@ export const settingsService = {
     return unwrap(
       await supabase
         .from('outbound_messages')
-        .select('id, event, channel, recipient_role, recipient_name, target, original_target, subject, status, error, created_at, sent_at')
+        .select('id, event, recipient_role, recipient_name, target, original_target, subject, status, error, created_at, sent_at')
+        .eq('channel', 'email')
         .order('id', { ascending: false })
         .limit(limit)
     );
