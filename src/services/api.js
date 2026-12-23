@@ -107,6 +107,11 @@ export const authService = {
     return { user: data.user, needsConfirmation: !data.session };
   },
 
+  // Ambil ulang sesi agar email yang baru diganti ikut terbaca
+  async refreshSession() {
+    unwrap(await supabase.auth.refreshSession());
+  },
+
   async signOut() {
     await supabase.auth.signOut();
   },
@@ -202,6 +207,9 @@ export const userService = {
         })
         .eq('id', id)
     );
+  },
+  async updateEmail(id, email) {
+    unwrap(await supabase.rpc('admin_update_email', { p_user_id: id, p_email: email }));
   },
   async setActive(id, active) {
     unwrap(await supabase.rpc('admin_set_user_active', { p_user_id: id, p_active: active }));

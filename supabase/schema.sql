@@ -583,6 +583,49 @@ $;
 revoke execute on function public.admin_delete_user(uuid) from public, anon;
 grant execute on function public.admin_delete_user(uuid) to authenticated;
 
+-- Admin mengganti email login akun mana pun, termasuk akunnya sendiri.
+-- Langsung berlaku tanpa konfirmasi email; kata sandi tidak berubah.
+create or replace function public.admin_update_email(p_user_id uuid, p_email text)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+begin
+  if not public.is_admin() then
+    raise exception 'Hanya admin yang boleh mengganti email akun.';
+  end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'Format email tidak valid.';
+  end if;
+  if exists (select 1 from auth.users where lower(email) = v_email and id <> p_user_id) then
+    raise exception 'Email sudah dipakai akun lain.';
+  end if;
+
+  -- Link reset atau ganti email yang terkirim ke alamat lama ikut dibatalkan
+  update auth.users
+     set email = v_email,
+         email_confirmed_at = coalesce(email_confirmed_at, now()),
+         email_change = '', email_change_token_new = '', recovery_token = '',
+         updated_at = now()
+   where id = p_user_id;
+  if not found then
+    raise exception 'Akun tidak ditemukan.';
+  end if;
+  delete from auth.one_time_tokens where user_id = p_user_id;
+
+  update auth.identities
+     set identity_data = identity_data || jsonb_build_object('email', v_email),
+         updated_at = now()
+   where user_id = p_user_id and provider = 'email';
+end;
+$$;
+
+revoke execute on function public.admin_update_email(uuid, text) from public, anon;
+grant execute on function public.admin_update_email(uuid, text) to authenticated;
+
 revoke execute on function public.guard_profile_update() from public, anon, authenticated;
 revoke execute on function public.admin_list_users() from public, anon;
 revoke execute on function public.admin_create_user(text, text, text, text, text, text, text) from public, anon;

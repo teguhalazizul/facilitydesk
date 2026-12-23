@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Search, Plus, Edit3, KeyRound, Trash2, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Dialog from '../components/Dialog';
 import useEscapeKey from '../hooks/useEscapeKey';
-import { userService } from '../services/api';
+import { authService, userService } from '../services/api';
 import { formatDateTime } from '../data/initialData';
 import { ROLE_TITLES } from '../data/roleTitles';
 
@@ -48,6 +48,8 @@ function NewPasswordField({ id, value, onChange }) {
     </div>
   );
 }
+
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export default function UserManagement({ currentUserId, onNotice, onSelfUpdated }) {
   const [users, setUsers] = useState([]);
@@ -118,6 +120,7 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
     setForm({
       ...EMPTY_FORM,
       name: user.name,
+      email: user.email || '',
       role: user.role,
       roleTitle: user.roleTitle || '',
       nip: user.nip || '',
@@ -162,7 +165,7 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
   const handleCreate = (e) => {
     e.preventDefault();
     if (!form.name.trim()) return setFormError('Nama wajib diisi.');
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) return setFormError('Format email tidak valid.');
+    if (!EMAIL_PATTERN.test(form.email.trim())) return setFormError('Format email tidak valid.');
     if (form.password.length < 6) return setFormError('Kata sandi awal minimal 6 karakter.');
     return submit(
       () => userService.create({ ...form, email: form.email.trim(), name: form.name.trim() }),
@@ -174,11 +177,21 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
     e.preventDefault();
     if (!form.name.trim()) return setFormError('Nama wajib diisi.');
     if (!form.roleTitle.trim()) return setFormError('Jabatan wajib diisi.');
-    const self = dialog.user.id === currentUserId;
+    const email = form.email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(email)) return setFormError('Format email tidak valid.');
+    const { user } = dialog;
+    const self = user.id === currentUserId;
+    const emailChanged = email !== (user.email || '').toLowerCase();
     return submit(async () => {
-      await userService.update(dialog.user.id, form);
+      if (emailChanged) {
+        await userService.updateEmail(user.id, email);
+        if (self) await authService.refreshSession();
+      }
+      await userService.update(user.id, form);
       if (self) await onSelfUpdated();
-    }, `Data ${form.name.trim()} diperbarui.`);
+    }, emailChanged
+      ? `Data ${form.name.trim()} diperbarui. Login berikutnya memakai ${email}.`
+      : `Data ${form.name.trim()} diperbarui.`);
   };
 
   const handlePassword = (e) => {
@@ -483,6 +496,18 @@ export default function UserManagement({ currentUserId, onNotice, onSelfUpdated 
         <Dialog title="Ubah pengguna" subtitle={dialog.user.email} onClose={closeDialog}>
           <form onSubmit={handleEdit} noValidate>
             {profileFields}
+            <div className="form-group">
+              <label className="form-label" htmlFor="u-edit-email">
+                Email untuk masuk <span className="required">*</span>
+              </label>
+              <input id="u-edit-email" type="email" className="form-input" autoComplete="off" placeholder="nama@email.com"
+                value={form.email} onChange={field('email')} aria-describedby="u-edit-email-hint" />
+              <p className="field-hint" id="u-edit-email-hint">
+                {isSelfEdit
+                  ? 'Email login Anda sendiri. Setelah diganti, masuk dengan email baru dan kata sandi yang sama.'
+                  : 'Setelah diganti, pengguna masuk dengan email baru dan kata sandi yang sama.'}
+              </p>
+            </div>
             {errorBox}
             <div className="form-actions">
               <button type="button" className="btn btn-secondary" onClick={closeDialog} disabled={saving}>
