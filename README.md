@@ -82,5 +82,3 @@ Status akhir lain: `REJECTED` (ditolak admin) dan `CANCELLED` (dibatalkan pegawa
 
 ## Deploy
 Bisa di-deploy gratis ke Vercel atau Netlify (build command `npm run build`, output folder `dist`). Tambahkan dua variabel `VITE_SUPABASE_*` di pengaturan Environment Variables hosting.
-
-Versi lama (PHP + MySQL/XAMPP) tersimpan di folder `_arsip-versi-php-mysql/`.
